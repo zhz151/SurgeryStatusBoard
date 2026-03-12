@@ -1,0 +1,212 @@
+﻿@page "/admin"
+@using SurgeryStatusBoard.Models
+@using SurgeryStatusBoard.Services
+@inject SurgeryStatusService StatusService
+@inject NavigationManager Navigation
+
+<div class="container-fluid py-4">
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center">
+                <h2 class="text-primary">
+                    <i class="fas fa-user-md me-2"></i>手术状态管理系统
+                </h2>
+                <button class="btn btn-outline-info" @onclick="GoToBoard">
+                    <i class="fas fa-tv me-2"></i>查看看板
+                </button>
+            </div>
+            <p class="text-muted">后台数据录入系统</p>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-4 col-md-6">
+            <div class="card h-100 border-primary">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="card-title mb-0">
+                        <i class="fas fa-plus-circle me-2"></i>添加病人到手术大厅
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">姓名</label>
+                        <input @bind="@newPatient.Name" class="form-control" placeholder="输入病人姓名" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">性别</label>
+                        <select @bind="@newPatient.Gender" class="form-select">
+                            <option value="">--选择性别--</option>
+                            <option value="男">男</option>
+                            <option value="女">女</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">年龄</label>
+                        <input type="number" @bind="@newPatient.Age" class="form-control" placeholder="输入年龄" />
+                    </div>
+                    <button class="btn btn-primary w-100" @onclick="AddPatient" disabled="@(!CanAddPatient)">
+                        <i class="fas fa-user-plus me-2"></i>添加到大厅
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-4 col-md-6">
+            <div class="card h-100 border-warning">
+                <div class="card-header bg-warning text-dark">
+                    <h5 class="card-title mb-0">
+                        <i class="fas fa-door-open me-2"></i>进入手术室登记
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">选择病人</label>
+                        <select @bind="@selectedPatientId" class="form-select">
+                            <option value="0">--选择等待手术的病人--</option>
+                            @foreach (var patient in waitingPatients)
+                            {
+                                <option value="@patient.PatientId">@patient.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">手术室号</label>
+                        <input @bind="@roomNumber" class="form-control" placeholder="如：手术室1" />
+                    </div>
+                    <button class="btn btn-warning w-100" @onclick="EnterOperationRoom" 
+                            disabled="@(!CanEnterOperationRoom)">
+                        <i class="fas fa-sign-in-alt me-2"></i>进入手术室
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-4 col-md-6">
+            <div class="card h-100 border-success">
+                <div class="card-header bg-success text-white">
+                    <h5 class="card-title mb-0">
+                        <i class="fas fa-check-circle me-2"></i>手术完成登记
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">选择病人</label>
+                        <select @bind="@selectedOperatingPatientId" class="form-select">
+                            <option value="0">--选择手术中的病人--</option>
+                            @foreach (var patient in operatingPatients)
+                            {
+                                <option value="@patient.PatientId">@patient.Name - @patient.RoomNumber</option>
+                            }
+                        </select>
+                    </div>
+                    <button class="btn btn-success w-100" @onclick="FinishSurgery" 
+                            disabled="@(!CanFinishSurgery)">
+                        <i class="fas fa-flag-checkered me-2"></i>手术完成
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row mt-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="card-title mb-0">当前状态概览</h5>
+                </div>
+                <div class="card-body">
+                    <div class="row text-center">
+                        <div class="col-md-4">
+                            <div class="border-end">
+                                <h3 class="text-warning">@waitingPatients.Count</h3>
+                                <p class="text-muted mb-0">待手术</p>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="border-end">
+                                <h3 class="text-danger">@operatingPatients.Count</h3>
+                                <p class="text-muted mb-0">手术中</p>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <h3 class="text-success">@finishedPatients.Count</h3>
+                            <p class="text-muted mb-0">手术完成</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private Patient newPatient = new();
+    private int selectedPatientId;
+    private int selectedOperatingPatientId;
+    private string roomNumber = string.Empty;
+    private List<PatientStatusViewModel> allPatients = new();
+    
+    private List<PatientStatusViewModel> waitingPatients => 
+        allPatients.Where(p => p.Status == "待手术").ToList();
+        
+    private List<PatientStatusViewModel> operatingPatients => 
+        allPatients.Where(p => p.Status == "手术中").ToList();
+        
+    private List<PatientStatusViewModel> finishedPatients => 
+        allPatients.Where(p => p.Status == "手术完成").ToList();
+
+    private bool CanAddPatient => !string.IsNullOrEmpty(newPatient.Name) && 
+                                 !string.IsNullOrEmpty(newPatient.Gender) && 
+                                 newPatient.Age > 0;
+                                 
+    private bool CanEnterOperationRoom => selectedPatientId > 0 && !string.IsNullOrEmpty(roomNumber);
+    
+    private bool CanFinishSurgery => selectedOperatingPatientId > 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPatients();
+    }
+
+    private async Task LoadPatients()
+    {
+        allPatients = await StatusService.GetPatientStatusAsync();
+        StateHasChanged();
+    }
+
+    private async Task AddPatient()
+    {
+        if (CanAddPatient)
+        {
+            await StatusService.AddPatientToHall(newPatient, DateTime.Now);
+            newPatient = new Patient();
+            await LoadPatients();
+        }
+    }
+
+    private async Task EnterOperationRoom()
+    {
+        if (CanEnterOperationRoom)
+        {
+            await StatusService.AddToOperationRoom(selectedPatientId, roomNumber, DateTime.Now);
+            selectedPatientId = 0;
+            roomNumber = string.Empty;
+            await LoadPatients();
+        }
+    }
+
+    private async Task FinishSurgery()
+    {
+        if (CanFinishSurgery)
+        {
+            await StatusService.AddSurgeryFinished(selectedOperatingPatientId, DateTime.Now);
+            selectedOperatingPatientId = 0;
+            await LoadPatients();
+        }
+    }
+
+    private void GoToBoard()
+    {
+        Navigation.NavigateTo("/");
+    }
+}

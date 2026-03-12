@@ -1,0 +1,271 @@
+﻿@page "/"
+@using SurgeryStatusBoard.Models
+@using SurgeryStatusBoard.Services
+@inject SurgeryStatusService StatusService
+@implements IDisposable
+
+<style>
+    .board-container {
+        min-height: 100vh;
+        background-color: #f8f9fa;
+        font-family: 'Microsoft YaHei', sans-serif;
+        margin: 0;
+        padding: 0;
+    }
+    
+    .board-header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 2rem 0;
+        border-radius: 0 0 20px 20px;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    }
+    
+    .status-card {
+        transition: all 0.3s ease;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        border: none;
+        border-radius: 10px;
+        margin-bottom: 1rem;
+    }
+    
+    .status-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+    }
+    
+    .border-warning {
+        border-left: 4px solid #ffc107 !important;
+    }
+    
+    .border-danger {
+        border-left: 4px solid #dc3545 !important;
+    }
+    
+    .border-success {
+        border-left: 4px solid #198754 !important;
+    }
+    
+    .bg-warning {
+        background-color: #ffc107 !important;
+    }
+    
+    .bg-danger {
+        background-color: #dc3545 !important;
+    }
+    
+    .bg-success {
+        background-color: #198754 !important;
+    }
+</style>
+
+<div class="board-container">
+    <div class="board-header">
+        <div class="container">
+            <h1 class="text-center display-4 fw-bold">手术状态看板</h1>
+            <p class="text-center mb-0">实时更新 · 家属安心</p>
+        </div>
+    </div>
+
+    <div class="container-fluid px-4 mt-4">
+        <div class="row">
+            @foreach (var patient in currentPagePatients)
+            {
+                <div class="col-xl-4 col-lg-6 col-md-6 mb-4">
+                    <div class="card status-card @GetStatusCardClass(patient.Status)">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h5 class="card-title mb-0 fw-bold">@patient.Name</h5>
+                            <span class="badge @GetStatusBadgeClass(patient.Status) fs-6">
+                                @patient.Status
+                            </span>
+                        </div>
+                        <div class="card-body">
+                            <div class="row">
+                                <div class="col-6">
+                                    <div class="mb-2">
+                                        <small class="text-muted">性别/年龄</small><br>
+                                        <strong>@patient.Gender / @patient.Age 岁</strong>
+                                    </div>
+                                    <div>
+                                        <small class="text-muted">进入大厅</small><br>
+                                        <strong>@patient.EnterHallTime.ToString("HH:mm")</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    @if (patient.EnterRoomTime.HasValue)
+                                    {
+                                        <div class="mb-2">
+                                            <small class="text-muted">进入手术室</small><br>
+                                            <strong>@patient.EnterRoomTime.Value.ToString("HH:mm")</strong>
+                                        </div>
+                                    }
+                                    @if (patient.LeaveRoomTime.HasValue)
+                                    {
+                                        <div>
+                                            <small class="text-muted">离开手术室</small><br>
+                                            <strong>@patient.LeaveRoomTime.Value.ToString("HH:mm")</strong>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                            
+                            @if (!string.IsNullOrEmpty(patient.RoomNumber))
+                            {
+                                <div class="mt-3 pt-2 border-top">
+                                    <div class="text-center">
+                                        <small class="text-muted">手术室</small>
+                                        <div class="h4 mb-0 text-primary">@patient.RoomNumber</div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+            
+            @if (!currentPagePatients.Any())
+            {
+                <div class="col-12 text-center py-5">
+                    <div class="text-muted">
+                        <i class="fas fa-clipboard-list fa-3x mb-3"></i>
+                        <h4>暂无手术信息</h4>
+                        <p>当前没有进行中的手术</p>
+                    </div>
+                </div>
+            }
+        </div>
+
+        @if (totalPages > 1)
+        {
+            <div class="row mt-4">
+                <div class="col-12">
+                    <div class="card">
+                        <div class="card-body text-center">
+                            <div class="btn-group">
+                                @for (int i = 0; i < totalPages; i++)
+                                {
+                                    <button class="btn @(currentPage == i ? "btn-primary" : "btn-outline-primary")" 
+                                            @onclick="() => ChangePage(i)">
+                                        @(i + 1)
+                                    </button>
+                                }
+                            </div>
+                            <div class="mt-2">
+                                <small class="text-muted">自动翻页: <span class="fw-bold">@refreshCountdown</span> 秒</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private List<PatientStatusViewModel> allPatients = new();
+    private List<PatientStatusViewModel> currentPagePatients = new();
+    private int currentPage = 0;
+    private int pageSize = 6;
+    private int totalPages = 1;
+    private Timer? refreshTimer;
+    private Timer? pageTimer;
+    private Timer? countdownTimer;
+    private int refreshCountdown = 10;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+        
+        // 数据刷新定时器（每5秒刷新一次数据）
+        refreshTimer = new Timer(async _ => 
+        {
+            await InvokeAsync(async () =>
+            {
+                await LoadData();
+                StateHasChanged();
+            });
+        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+
+        // 页面切换定时器（每10秒切换页面）
+        pageTimer = new Timer(_ => 
+        {
+            InvokeAsync(() =>
+            {
+                currentPage = (currentPage + 1) % totalPages;
+                UpdateCurrentPage();
+                refreshCountdown = 10;
+                StateHasChanged();
+            });
+        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+
+        // 倒计时定时器（每1秒更新一次倒计时显示）
+        countdownTimer = new Timer(_ =>
+        {
+            InvokeAsync(() =>
+            {
+                refreshCountdown--;
+                if (refreshCountdown <= 0) 
+                    refreshCountdown = 10;
+                StateHasChanged();
+            });
+        }, null, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+    }
+
+    private async Task LoadData()
+    {
+        try
+        {
+            allPatients = await StatusService.GetPatientStatusAsync();
+            totalPages = (int)Math.Ceiling((double)allPatients.Count / pageSize);
+            if (totalPages == 0) totalPages = 1;
+            
+            if (currentPage >= totalPages)
+                currentPage = 0;
+                
+            UpdateCurrentPage();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"加载数据时出错: {ex.Message}");
+        }
+    }
+
+    private void UpdateCurrentPage()
+    {
+        currentPagePatients = allPatients
+            .Skip(currentPage * pageSize)
+            .Take(pageSize)
+            .ToList();
+    }
+
+    private void ChangePage(int page)
+    {
+        currentPage = page;
+        UpdateCurrentPage();
+        refreshCountdown = 10;
+        StateHasChanged();
+    }
+
+    private string GetStatusCardClass(string status) => status switch
+    {
+        "待手术" => "border-warning",
+        "手术中" => "border-danger",
+        "手术完成" => "border-success",
+        _ => ""
+    };
+
+    private string GetStatusBadgeClass(string status) => status switch
+    {
+        "待手术" => "bg-warning",
+        "手术中" => "bg-danger",
+        "手术完成" => "bg-success",
+        _ => "bg-secondary"
+    };
+
+    public void Dispose()
+    {
+        refreshTimer?.Dispose();
+        pageTimer?.Dispose();
+        countdownTimer?.Dispose();
+    }
+}
